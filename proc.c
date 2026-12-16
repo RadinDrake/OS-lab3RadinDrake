@@ -17,6 +17,7 @@ static struct proc *initproc;
 
 int nextpid = 1;
 static uint next_rr_order = 1;
+static int q2_last_group = MAX_GROUP;
 extern void forkret(void);
 extern void trapret(void);
 
@@ -387,18 +388,28 @@ pick_q1(void)
   return best;
 }
 
-// Placeholder for Mission 04 (Person 2): Q2 — Group Fair Scheduling
+// Mission 04: Q2 — Group Fair Scheduling (Two-stage: Group RR -> Intra-group RR)
 static struct proc*
 pick_q2(void)
 {
-  struct proc *p, *best = 0;
-  for(p = ptable.proc; p < &ptable.proc[NPROC]; p++){
-    if(p->state != RUNNABLE || p->queue != 2)
-      continue;
-    if(best == 0 || p->rr_order < best->rr_order)
-      best = p;
+  struct proc *p, *best;
+  int step, g;
+
+  for(step = 1; step <= NUM_GROUPS; step++){
+    g = (q2_last_group + step) % NUM_GROUPS;
+    best = 0;
+    for(p = ptable.proc; p < &ptable.proc[NPROC]; p++){
+      if(p->state != RUNNABLE || p->queue != 2 || p->boosted || p->group_id != g)
+        continue;
+      if(best == 0 || p->rr_order < best->rr_order)
+        best = p;
+    }
+    if(best != 0){
+      q2_last_group = g;
+      return best;
+    }
   }
-  return best;
+  return 0;
 }
 
 // Placeholder for Mission 05 (Person 3): Q3 — Lottery Scheduling
@@ -810,7 +821,10 @@ setgroup(int pid, int group_id)
   acquire(&ptable.lock);
   for(p = ptable.proc; p < &ptable.proc[NPROC]; p++){
     if(p->pid == pid && p->state != UNUSED && p->state != EMBRYO && p->state != ZOMBIE){
-      p->group_id = group_id;
+      if(p->group_id != group_id){
+        p->group_id = group_id;
+        p->rr_order = next_rr_order++;
+      }
       release(&ptable.lock);
       return 0;
     }

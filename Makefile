@@ -189,6 +189,7 @@ UPROGS=\
 	_test_trace\
 	_test_q0\
 	_test_q1\
+	_test_q2\
 	_test_m06\
 	_test_final\
 	_usertests\
