@@ -156,13 +156,20 @@ sys_getschedtrace(void)
 {
   struct sched_event *events;
   int max_events;
+  int req_events;
+
   if(argint(1, &max_events) < 0)
     return -1;
-  if(max_events <= 0)
-    return 0;
-  if(max_events > SCHED_TRACE_SIZE)
-    max_events = SCHED_TRACE_SIZE;
-  if(argptr(0, (char**)&events, max_events * sizeof(struct sched_event)) < 0)
+  if(max_events < 0)
     return -1;
-  return getschedtrace(events, max_events);
+  req_events = max_events;
+  if(req_events > SCHED_TRACE_SIZE)
+    req_events = SCHED_TRACE_SIZE;
+  if(argptr(0, (char**)&events, req_events * sizeof(struct sched_event)) < 0)
+    return -1;
+  if(events == 0)
+    return -1;
+  if(req_events == 0)
+    return 0;
+  return getschedtrace(events, req_events);
 }

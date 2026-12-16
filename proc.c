@@ -17,10 +17,12 @@ static struct proc *initproc;
 
 int nextpid = 1;
 static uint next_rr_order = 1;
+static int q2_last_group = MAX_GROUP;
 extern void forkret(void);
 extern void trapret(void);
 
 static void wakeup1(void *chan);
+static void end_boost_locked(struct proc *p);
 
 void
 pinit(void)
@@ -305,6 +307,8 @@ exit(void)
   }
 
   // Jump into the scheduler, never to return.
+  if(curproc->boosted)
+    end_boost_locked(curproc);
   curproc->state = ZOMBIE;
   sched();
   panic("zombie exit");
@@ -354,7 +358,46 @@ wait(void)
   }
 }
 
+// Mission 09: End Temporary Priority Boost and restore saved normal queue.
+// Caller must hold ptable.lock.
+static void
+end_boost_locked(struct proc *p)
+{
+  int from_q, to_q;
+
+  if(!p->boosted)
+    return;
+  from_q = p->queue;
+  to_q = p->saved_queue;
+  p->boosted = 0;
+  p->boost_tick = 0;
+  p->queue = to_q;
+  p->queue_wait = 0;
+  p->cont_wait = 0;
+  p->rr_order = next_rr_order++;
+  sched_log(p->pid, SCHED_EVENT_BOOST_END, from_q, to_q);
+}
+
 // Per-queue picker helpers (called with ptable.lock held)
+
+#if VICEOS_VERSION >= 3
+// Mission 09: Pick boosted process first (FIFO by boost_tick, ascending PID on ties)
+static struct proc*
+pick_boosted(void)
+{
+  struct proc *p, *best = 0;
+  for(p = ptable.proc; p < &ptable.proc[NPROC]; p++){
+    if(p->state != RUNNABLE || !p->boosted)
+      continue;
+    if(best == 0 ||
+       p->boost_tick < best->boost_tick ||
+       (p->boost_tick == best->boost_tick && p->pid < best->pid)){
+      best = p;
+    }
+  }
+  return best;
+}
+#endif
 
 // Mission 02: Q0 — Priority Scheduling (smaller priority = higher, RR on ties)
 static struct proc*
@@ -362,7 +405,7 @@ pick_q0(void)
 {
   struct proc *p, *best = 0;
   for(p = ptable.proc; p < &ptable.proc[NPROC]; p++){
-    if(p->state != RUNNABLE || p->queue != 0)
+    if(p->state != RUNNABLE || p->queue != 0 || p->boosted)
       continue;
     if(best == 0 ||
        p->priority < best->priority ||
@@ -379,7 +422,7 @@ pick_q1(void)
 {
   struct proc *p, *best = 0;
   for(p = ptable.proc; p < &ptable.proc[NPROC]; p++){
-    if(p->state != RUNNABLE || p->queue != 1)
+    if(p->state != RUNNABLE || p->queue != 1 || p->boosted)
       continue;
     if(best == 0 || p->rr_order < best->rr_order)
       best = p;
@@ -387,18 +430,28 @@ pick_q1(void)
   return best;
 }
 
-// Placeholder for Mission 04 (Person 2): Q2 — Group Fair Scheduling
+// Mission 04: Q2 — Group Fair Scheduling (Two-stage: Group RR -> Intra-group RR)
 static struct proc*
 pick_q2(void)
 {
-  struct proc *p, *best = 0;
-  for(p = ptable.proc; p < &ptable.proc[NPROC]; p++){
-    if(p->state != RUNNABLE || p->queue != 2)
-      continue;
-    if(best == 0 || p->rr_order < best->rr_order)
-      best = p;
+  struct proc *p, *best;
+  int step, g;
+
+  for(step = 1; step <= NUM_GROUPS; step++){
+    g = (q2_last_group + step) % NUM_GROUPS;
+    best = 0;
+    for(p = ptable.proc; p < &ptable.proc[NPROC]; p++){
+      if(p->state != RUNNABLE || p->queue != 2 || p->boosted || p->group_id != g)
+        continue;
+      if(best == 0 || p->rr_order < best->rr_order)
+        best = p;
+    }
+    if(best != 0){
+      q2_last_group = g;
+      return best;
+    }
   }
-  return best;
+  return 0;
 }
 
 // Placeholder for Mission 05 (Person 3): Q3 — Lottery Scheduling
@@ -407,7 +460,7 @@ pick_q3(void)
 {
   struct proc *p, *best = 0;
   for(p = ptable.proc; p < &ptable.proc[NPROC]; p++){
-    if(p->state != RUNNABLE || p->queue != 3)
+    if(p->state != RUNNABLE || p->queue != 3 || p->boosted)
       continue;
     if(best == 0 || p->rr_order < best->rr_order)
       best = p;
@@ -430,6 +483,75 @@ has_higher_queue_runnable(int q)
   return 0;
 }
 
+// Called on every timer tick (from trap.c, after ticks++ and before wakeup(&ticks))
+// to update waiting counters for RUNNABLE processes and apply Aging (Mission 08)
+// and Temporary Priority Boost (Mission 09).
+void
+sched_wait_tick(void)
+{
+  struct proc *p;
+#if VICEOS_VERSION >= 3
+  struct proc *to_boost[NPROC];
+  int nboost = 0;
+  int i, j;
+#endif
+
+  acquire(&ptable.lock);
+  for(p = ptable.proc; p < &ptable.proc[NPROC]; p++){
+    if(p->state != RUNNABLE)
+      continue;
+    if(p->boosted)
+      continue;
+
+    p->queue_wait++;
+    p->cont_wait++;
+
+#if VICEOS_VERSION >= 3
+    // Boost has priority over Aging when both thresholds hold on the same tick
+    if(p->cont_wait >= BOOST_THRESHOLD){
+      to_boost[nboost++] = p;
+      continue;
+    }
+#endif
+
+#if VICEOS_VERSION >= 2
+    if(p->queue > MIN_QUEUE && p->queue_wait >= AGING_THRESHOLD){
+      int old_q = p->queue;
+      p->queue = old_q - 1;
+      p->saved_queue = p->queue;
+      p->queue_wait = 0;
+      p->rr_order = next_rr_order++;
+      sched_log(p->pid, SCHED_EVENT_AGING, old_q, p->queue);
+    }
+#endif
+  }
+
+#if VICEOS_VERSION >= 3
+  // Activate same-tick boosts in ascending PID order
+  for(i = 1; i < nboost; i++){
+    struct proc *key = to_boost[i];
+    j = i - 1;
+    while(j >= 0 && to_boost[j]->pid > key->pid){
+      to_boost[j + 1] = to_boost[j];
+      j--;
+    }
+    to_boost[j + 1] = key;
+  }
+  for(i = 0; i < nboost; i++){
+    int old_q;
+    p = to_boost[i];
+    old_q = p->queue;
+    p->saved_queue = old_q;
+    p->queue = 0;
+    p->boosted = 1;
+    p->boost_tick = ticks;
+    sched_log(p->pid, SCHED_EVENT_BOOST_START, old_q, 0);
+  }
+#endif
+
+  release(&ptable.lock);
+}
+
 // Called from trap.c on timer tick while a process is RUNNING.
 // Returns 1 if the running process should yield(), 0 to keep running.
 int
@@ -447,9 +569,6 @@ sched_tick(void)
 
   cur->cpu_ticks++;
   cur->quantum_rem--;
-
-  // Hook for Person 2 (Mission 08 & 09): Aging / Boost tick accounting
-  // when VICEOS_VERSION >= 2 (Aging) and VICEOS_VERSION >= 3 (Boost).
 
   if(cur->quantum_rem <= 0){
     should_yield = 1;
@@ -476,7 +595,9 @@ scheduler(void)
 
     acquire(&ptable.lock);
     p = 0;
-    // Hook for Person 2 (Mission 09): pick boosted process first if VICEOS_VERSION >= 3
+#if VICEOS_VERSION >= 3
+    p = pick_boosted();
+#endif
     if(p == 0) p = pick_q0();
     if(p == 0) p = pick_q1();
     if(p == 0) p = pick_q2();
@@ -547,6 +668,8 @@ yield(void)
 {
   struct proc *p = myproc();
   acquire(&ptable.lock);  //DOC: yieldlock
+  if(p->boosted)
+    end_boost_locked(p);
   p->state = RUNNABLE;
   p->quantum_rem = 0;
   p->rr_order = next_rr_order++;
@@ -599,6 +722,8 @@ sleep(void *chan, struct spinlock *lk)
     release(lk);
   }
   // Go to sleep.
+  if(p->boosted)
+    end_boost_locked(p);
   p->chan = chan;
   p->state = SLEEPING;
   p->quantum_rem = 0;
@@ -810,7 +935,10 @@ setgroup(int pid, int group_id)
   acquire(&ptable.lock);
   for(p = ptable.proc; p < &ptable.proc[NPROC]; p++){
     if(p->pid == pid && p->state != UNUSED && p->state != EMBRYO && p->state != ZOMBIE){
-      p->group_id = group_id;
+      if(p->group_id != group_id){
+        p->group_id = group_id;
+        p->rr_order = next_rr_order++;
+      }
       release(&ptable.lock);
       return 0;
     }

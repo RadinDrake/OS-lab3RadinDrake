@@ -18,6 +18,7 @@
 
 #define MIN_GROUP         0
 #define MAX_GROUP         7
+#define NUM_GROUPS        8
 #define DEFAULT_GROUP     0
 
 #define MIN_TICKETS       1
