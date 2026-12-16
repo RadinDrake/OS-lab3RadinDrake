@@ -191,6 +191,7 @@ UPROGS=\
 	_test_q1\
 	_test_q2\
 	_test_m06\
+	_test_aging\
 	_test_final\
 	_usertests\
 	_wc\

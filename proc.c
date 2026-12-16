@@ -441,6 +441,37 @@ has_higher_queue_runnable(int q)
   return 0;
 }
 
+// Called on every timer tick (from trap.c, after ticks++ and before wakeup(&ticks))
+// to update waiting counters for RUNNABLE processes and apply Aging (Mission 08).
+void
+sched_wait_tick(void)
+{
+  struct proc *p;
+
+  acquire(&ptable.lock);
+  for(p = ptable.proc; p < &ptable.proc[NPROC]; p++){
+    if(p->state != RUNNABLE)
+      continue;
+    if(p->boosted)
+      continue;
+
+    p->queue_wait++;
+    p->cont_wait++;
+
+#if VICEOS_VERSION >= 2
+    if(p->queue > MIN_QUEUE && p->queue_wait >= AGING_THRESHOLD){
+      int old_q = p->queue;
+      p->queue = old_q - 1;
+      p->saved_queue = p->queue;
+      p->queue_wait = 0;
+      p->rr_order = next_rr_order++;
+      sched_log(p->pid, SCHED_EVENT_AGING, old_q, p->queue);
+    }
+#endif
+  }
+  release(&ptable.lock);
+}
+
 // Called from trap.c on timer tick while a process is RUNNING.
 // Returns 1 if the running process should yield(), 0 to keep running.
 int
@@ -458,9 +489,6 @@ sched_tick(void)
 
   cur->cpu_ticks++;
   cur->quantum_rem--;
-
-  // Hook for Person 2 (Mission 08 & 09): Aging / Boost tick accounting
-  // when VICEOS_VERSION >= 2 (Aging) and VICEOS_VERSION >= 3 (Boost).
 
   if(cur->quantum_rem <= 0){
     should_yield = 1;

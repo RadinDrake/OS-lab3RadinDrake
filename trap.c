@@ -51,6 +51,7 @@ trap(struct trapframe *tf)
     if(cpuid() == 0){
       acquire(&tickslock);
       ticks++;
+      sched_wait_tick();
       wakeup(&ticks);
       release(&tickslock);
     }

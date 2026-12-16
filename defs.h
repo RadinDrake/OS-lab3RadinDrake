@@ -129,6 +129,7 @@ int             setgroup(int, int);
 int             settickets(int, int);
 int             getschedinfo(int, struct sched_info*);
 void            sched_exec_hook(struct proc*, const char*);
+void            sched_wait_tick(void);
 int             sched_tick(void);
 
 // schedlog.c
