@@ -77,10 +77,10 @@ AS = $(TOOLPREFIX)gas
 LD = $(TOOLPREFIX)ld
 OBJCOPY = $(TOOLPREFIX)objcopy
 OBJDUMP = $(TOOLPREFIX)objdump
-ifndef VICEOS_VERSION
-VICEOS_VERSION := 3
+CFLAGS = -fno-pic -static -fno-builtin -fno-strict-aliasing -O2 -Wall -MD -ggdb -m32 -Werror -fno-omit-frame-pointer
+ifdef VICEOS_VERSION
+CFLAGS += -DVICEOS_VERSION=$(VICEOS_VERSION)
 endif
-CFLAGS = -fno-pic -static -fno-builtin -fno-strict-aliasing -O2 -Wall -MD -ggdb -m32 -Werror -fno-omit-frame-pointer -DVICEOS_VERSION=$(VICEOS_VERSION)
 CFLAGS += $(shell $(CC) -fno-stack-protector -E -x c /dev/null >/dev/null 2>&1 && echo -fno-stack-protector)
 CFLAGS += $(shell $(CC) -Wno-infinite-recursion -E -x c /dev/null >/dev/null 2>&1 && echo -Wno-infinite-recursion)
 CFLAGS += $(shell $(CC) -Wno-array-bounds -E -x c /dev/null >/dev/null 2>&1 && echo -Wno-array-bounds)

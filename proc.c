@@ -414,7 +414,6 @@ end_boost_locked(struct proc *p)
 
 // Per-queue picker helpers (called with ptable.lock held)
 
-#if VICEOS_VERSION >= 3
 // Mission 09: Pick boosted process first (FIFO by boost_tick, ascending PID on ties)
 static struct proc*
 pick_boosted(void)
@@ -431,7 +430,6 @@ pick_boosted(void)
   }
   return best;
 }
-#endif
 
 // Mission 02: Q0 — Priority Scheduling (smaller priority = higher, RR on ties)
 static struct proc*
@@ -496,7 +494,7 @@ pick_q3(void)
   int total = 0, winner, counter = 0;
 
   for(p = ptable.proc; p < &ptable.proc[NPROC]; p++)
-    if(p->state == RUNNABLE && p->queue == 3)
+    if(p->state == RUNNABLE && p->queue == 3 && !p->boosted)
       total += p->tickets;
   if(total <= 0)
     return 0;
@@ -504,7 +502,7 @@ pick_q3(void)
   winner = 1 + lottery_rand() % total;
 
   for(p = ptable.proc; p < &ptable.proc[NPROC]; p++){
-    if(p->state != RUNNABLE || p->queue != 3)
+    if(p->state != RUNNABLE || p->queue != 3 || p->boosted)
       continue;
     counter += p->tickets;
     if(winner <= counter)
@@ -536,11 +534,9 @@ void
 sched_wait_tick(void)
 {
   struct proc *p;
-#if VICEOS_VERSION >= 3
   struct proc *to_boost[NPROC];
   int nboost = 0;
   int i, j;
-#endif
 
   acquire(&ptable.lock);
   for(p = ptable.proc; p < &ptable.proc[NPROC]; p++){
@@ -552,16 +548,13 @@ sched_wait_tick(void)
     p->queue_wait++;
     p->cont_wait++;
 
-#if VICEOS_VERSION >= 3
     // Boost has priority over Aging when both thresholds hold on the same tick
-    if(p->cont_wait >= BOOST_THRESHOLD){
+    if(BOOST_ENABLED && p->cont_wait >= BOOST_THRESHOLD){
       to_boost[nboost++] = p;
       continue;
     }
-#endif
 
-#if VICEOS_VERSION >= 2
-    if(p->queue > MIN_QUEUE && p->queue_wait >= AGING_THRESHOLD){
+    if(AGING_ENABLED && p->queue > MIN_QUEUE && p->queue_wait >= AGING_THRESHOLD){
       int old_q = p->queue;
       p->queue = old_q - 1;
       p->saved_queue = p->queue;
@@ -569,10 +562,8 @@ sched_wait_tick(void)
       p->rr_order = next_rr_order++;
       sched_log(p->pid, SCHED_EVENT_AGING, old_q, p->queue);
     }
-#endif
   }
 
-#if VICEOS_VERSION >= 3
   // Activate same-tick boosts in ascending PID order
   for(i = 1; i < nboost; i++){
     struct proc *key = to_boost[i];
@@ -593,7 +584,6 @@ sched_wait_tick(void)
     p->boost_tick = ticks;
     sched_log(p->pid, SCHED_EVENT_BOOST_START, old_q, 0);
   }
-#endif
 
   release(&ptable.lock);
 }
@@ -641,9 +631,8 @@ scheduler(void)
 
     acquire(&ptable.lock);
     p = 0;
-#if VICEOS_VERSION >= 3
-    p = pick_boosted();
-#endif
+    if(BOOST_ENABLED)
+      p = pick_boosted();
     if(p == 0) p = pick_q0();
     if(p == 0) p = pick_q1();
     if(p == 0) p = pick_q2();

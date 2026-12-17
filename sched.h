@@ -36,6 +36,8 @@
 #ifndef VICEOS_VERSION
 #define VICEOS_VERSION    3
 #endif
+#define AGING_ENABLED     (VICEOS_VERSION >= 2)
+#define BOOST_ENABLED     (VICEOS_VERSION >= 3)
 
 // Scheduler trace ring buffer capacity
 #define SCHED_TRACE_SIZE  4096
