@@ -13,6 +13,40 @@ struct {
   struct proc proc[NPROC];
 } ptable;
 
+#ifndef LOTTERY_SEED
+#define LOTTERY_SEED 0
+#endif
+
+static uint lottery_state = 0;
+
+static inline uint
+rdtsc_lo(void)
+{
+  uint lo, hi;
+  asm volatile("rdtsc" : "=a" (lo), "=d" (hi));
+  return lo;
+}
+
+static uint
+lottery_rand(void)
+{
+  uint x = lottery_state;
+
+  if(x == 0){
+    x = LOTTERY_SEED;
+    if(x == 0)
+      x = rdtsc_lo() ^ (ticks * 2654435761U);
+    if(x == 0)
+      x = 0x2545F491;
+    cprintf("lottery: seed = 0x%x\n", x);
+  }
+  x ^= x << 13;
+  x ^= x >> 17;
+  x ^= x << 5;
+  lottery_state = x;
+  return x;
+}
+
 static struct proc *initproc;
 
 int nextpid = 1;
@@ -454,19 +488,31 @@ pick_q2(void)
   return 0;
 }
 
-// Placeholder for Mission 05 (Person 3): Q3 — Lottery Scheduling
-static struct proc*
+
+struct proc*
 pick_q3(void)
 {
-  struct proc *p, *best = 0;
+  struct proc *p;
+  int total = 0, winner, counter = 0;
+
+  for(p = ptable.proc; p < &ptable.proc[NPROC]; p++)
+    if(p->state == RUNNABLE && p->queue == 3)
+      total += p->tickets;
+  if(total <= 0)
+    return 0;
+
+  winner = 1 + lottery_rand() % total;
+
   for(p = ptable.proc; p < &ptable.proc[NPROC]; p++){
-    if(p->state != RUNNABLE || p->queue != 3 || p->boosted)
+    if(p->state != RUNNABLE || p->queue != 3)
       continue;
-    if(best == 0 || p->rr_order < best->rr_order)
-      best = p;
+    counter += p->tickets;
+    if(winner <= counter)
+      return p;
   }
-  return best;
+  return 0;
 }
+
 
 static int
 has_higher_queue_runnable(int q)
