@@ -1,5 +1,4 @@
-// Temporary minimal scheduler trace implementation (Mission 01 interface)
-// Kept in a separate file so Person 2 can replace it cleanly with their Mission 01 code.
+// Mission 01: Kernel Scheduler Trace (4096-entry Circular Buffer)
 
 #include "types.h"
 #include "defs.h"
@@ -10,8 +9,9 @@
 static struct {
   struct spinlock lock;
   struct sched_event buf[SCHED_TRACE_SIZE];
-  uint head;
-  uint count;
+  uint head;     // Next slot to write
+  uint count;    // Current number of stored events (<= SCHED_TRACE_SIZE)
+  uint total;    // Total events logged since boot (for diagnostics)
 } schedtrace_state;
 
 void
@@ -20,6 +20,7 @@ schedlog_init(void)
   initlock(&schedtrace_state.lock, "schedlog");
   schedtrace_state.head = 0;
   schedtrace_state.count = 0;
+  schedtrace_state.total = 0;
 }
 
 void
@@ -38,6 +39,7 @@ sched_log(int pid, int type, int q_from, int q_to)
   schedtrace_state.head = (schedtrace_state.head + 1) % SCHED_TRACE_SIZE;
   if(schedtrace_state.count < SCHED_TRACE_SIZE)
     schedtrace_state.count++;
+  schedtrace_state.total++;
   release(&schedtrace_state.lock);
 }
 
@@ -47,7 +49,9 @@ getschedtrace(struct sched_event *events, int max_events)
   int n, i;
   uint start, idx;
 
-  if(max_events <= 0 || events == 0)
+  if(events == 0 || max_events < 0)
+    return -1;
+  if(max_events == 0)
     return 0;
 
   acquire(&schedtrace_state.lock);
@@ -55,9 +59,9 @@ getschedtrace(struct sched_event *events, int max_events)
   if(max_events < n)
     n = max_events;
 
-  start = (schedtrace_state.head + SCHED_TRACE_SIZE - n) % SCHED_TRACE_SIZE;
+  start = (schedtrace_state.head + SCHED_TRACE_SIZE - (uint)n) % SCHED_TRACE_SIZE;
   for(i = 0; i < n; i++){
-    idx = (start + i) % SCHED_TRACE_SIZE;
+    idx = (start + (uint)i) % SCHED_TRACE_SIZE;
     events[i] = schedtrace_state.buf[idx];
   }
   release(&schedtrace_state.lock);
